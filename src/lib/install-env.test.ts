@@ -25,7 +25,7 @@ it('writes portable values without sed replacement or shell expansion and preser
  run(f,{GSTD_SETUP_NODE_NAME:"owner's Mac"});
  expect(parseEnv(readFileSync(f.envFile,'utf8')).NODE_NAME).toBe("owner's Mac");
  expect(readFileSync(f.tokenFile,'utf8').trim()).toBe(token);
- expect(statSync(f.envFile).mode&0o777).toBe(0o600);expect(statSync(f.tokenFile).mode&0o777).toBe(0o600);
+ if(process.platform!=='win32'){expect(statSync(f.envFile).mode&0o777).toBe(0o600);expect(statSync(f.tokenFile).mode&0o777).toBe(0o600);}
 });
 it('rejects line injection before modifying env or creating an initial credential',()=>{
  const f=fixture(),before=readFileSync(f.envFile,'utf8');
