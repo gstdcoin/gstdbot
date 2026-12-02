@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
 vi.mock('node:fs', () => ({ readFileSync: vi.fn() }));
 import { readFileSync } from 'node:fs';
 import { readTunnelUrl } from './tunnel-url.js';
@@ -6,7 +7,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.resetAllMocks(); });
 it('reads the shared config path before a legacy temporary URL', () => {
  vi.stubEnv('GSTD_CONFIG_DIR','/custom/config');
  vi.mocked(readFileSync).mockImplementation((file:any) => {
-  if(file === '/custom/config/tunnel-url.txt') return 'https://current.example.com\n';
+  if(file === join('/custom/config','tunnel-url.txt')) return 'https://current.example.com\n';
   return 'https://stale.example.com';
  });
  expect(readTunnelUrl()).toBe('https://current.example.com');
