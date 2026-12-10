@@ -1,9 +1,42 @@
 import { execFileSync } from 'child_process';
+import { readFileSync, writeFileSync, rmSync } from 'fs';
+import { join } from 'path';
 
 export interface NodeUpdateResult {
     previousHash: string;
     updatedHash: string;
     output: string;
+}
+
+export interface PendingUpdate {
+    previousHash: string;
+    targetHash: string;
+    startedAt: string;
+}
+
+// A marker written before restarting into a new build. If the process never reaches
+// "boot complete", scripts/update-watchdog.sh rolls back to previousHash.
+export function updateStatePath(installDir: string): string {
+    return join(installDir, '.update-pending.json');
+}
+
+export function recordPendingUpdate(installDir: string, previousHash: string, targetHash: string): void {
+    if (!isCommitHash(previousHash) || !isCommitHash(targetHash)) throw new Error('Invalid update hashes');
+    writeFileSync(updateStatePath(installDir), JSON.stringify({
+        previousHash, targetHash, startedAt: new Date().toISOString(),
+    } satisfies PendingUpdate), 'utf-8');
+}
+
+export function readPendingUpdate(installDir: string): PendingUpdate | null {
+    try {
+        const raw = JSON.parse(readFileSync(updateStatePath(installDir), 'utf-8'));
+        if (typeof raw?.previousHash !== 'string' || !isCommitHash(raw.previousHash)) return null;
+        return raw as PendingUpdate;
+    } catch { return null; }
+}
+
+export function clearPendingUpdate(installDir: string): void {
+    try { rmSync(updateStatePath(installDir), { force: true }); } catch { /* ignore */ }
 }
 
 export type GitRunner = (args: string[], cwd: string) => string;

@@ -547,6 +547,7 @@ if [ -n "$SYSTEMD_MODE" ]; then
         echo "Environment=NODE_NAME=${NODE_NAME}"
         echo "Environment=GSTD_DASHBOARD_PORT=${DASH_PORT}"
         echo "Environment=GSTD_NODE_ID=${NODE_ID}"
+        echo "Environment=GSTD_AUTO_UPDATE=${GSTD_AUTO_UPDATE:-true}"
         echo "Environment=OLLAMA_NO_CLOUD=1"
         echo "# Keep a Raspberry Pi / small VPS responsive"
         echo "MemoryMax=768M"
@@ -585,6 +586,48 @@ if [ -n "$SYSTEMD_MODE" ]; then
     rm -f "$UNIT_TMP"
     if [ "$USED_SYSTEMD" = true ]; then
         info "Running as systemd ${SYSTEMD_MODE} service (auto-restart, auto-start on boot)"
+        # Rollback watchdog: an automatic update that never becomes healthy is reverted.
+        if [ -f "${INSTALL_DIR}/scripts/update-watchdog.sh" ]; then
+            chmod +x "${INSTALL_DIR}/scripts/update-watchdog.sh" 2>/dev/null || true
+            WATCH_TMP="$(mktemp)"
+            {
+                echo "[Unit]"
+                echo "Description=GSTD node update rollback watchdog"
+                echo ""
+                echo "[Service]"
+                echo "Type=oneshot"
+                echo "Environment=GSTD_INSTALL_DIR=${INSTALL_DIR}"
+                echo "Environment=GSTD_DASHBOARD_PORT=${DASH_PORT}"
+                echo "ExecStart=/bin/bash ${INSTALL_DIR}/scripts/update-watchdog.sh"
+            } > "$WATCH_TMP"
+            TIMER_TMP="$(mktemp)"
+            {
+                echo "[Unit]"
+                echo "Description=Run GSTD update watchdog every 5 minutes"
+                echo ""
+                echo "[Timer]"
+                echo "OnBootSec=5min"
+                echo "OnUnitActiveSec=5min"
+                echo "Unit=gstd-node-watchdog.service"
+                echo ""
+                echo "[Install]"
+                echo "WantedBy=timers.target"
+            } > "$TIMER_TMP"
+            if [ "$SYSTEMD_MODE" = "system" ]; then
+                sudo install -m 644 "$WATCH_TMP" /etc/systemd/system/gstd-node-watchdog.service 2>/dev/null || true
+                sudo install -m 644 "$TIMER_TMP" /etc/systemd/system/gstd-node-watchdog.timer 2>/dev/null || true
+                sudo systemctl daemon-reload 2>/dev/null || true
+                sudo systemctl enable --now gstd-node-watchdog.timer 2>/dev/null || true
+            else
+                mkdir -p "$HOME/.config/systemd/user" 2>/dev/null || true
+                install -m 644 "$WATCH_TMP" "$HOME/.config/systemd/user/gstd-node-watchdog.service" 2>/dev/null || true
+                install -m 644 "$TIMER_TMP" "$HOME/.config/systemd/user/gstd-node-watchdog.timer" 2>/dev/null || true
+                systemctl --user daemon-reload 2>/dev/null || true
+                systemctl --user enable --now gstd-node-watchdog.timer 2>/dev/null || true
+            fi
+            rm -f "$WATCH_TMP" "$TIMER_TMP"
+            info "Update watchdog timer installed (rollback on unhealthy boot)"
+        fi
     fi
 fi
 # Fallback: use PM2 for production process management (auto-restart, log rotation)

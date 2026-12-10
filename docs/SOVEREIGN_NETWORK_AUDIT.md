@@ -62,7 +62,7 @@ Fixed during the round: `/sov/msg` and `/sov/sync` now register the sender as a 
 
 - **85/10/5 split:** present in `contracts/SettlementMaster.tact` source (`workerShare=85`, `treasuryShare=10`, `protocolShare=5`, owner-callable `UpdateShares`). The deployed `SettlementMasterV2` bytecode and its current shares were **not** verified.
 - **Hardware roles:** `suggestRoles` gives weak devices verify/relay roles; unit-level only. **Not run on a Raspberry Pi 4** — a Pi 4 run is a manual follow-up (`npm run sovereign -- --roles verify,relay`, check RAM/CPU and the same scenario with 1 Pi + 2 PCs).
-- **Live production** (last check): `gstdtoken.xyz` 200, `app.gstdtoken.xyz/api/v1/health` 200; 0 nodes online.
+- **Live production** (2026-12-11 audit): `gstdtoken.xyz` and `app.gstdtoken.xyz/api/v1/health` answer; 4 nodes send heartbeats, but only the Pi endpoint has a public URL plus a fresh signed endpoint proof and can serve traffic. The three `estate-*`/`node-0f47…` records heartbeat without `node_url` or proof, so the platform now counts them as registered/heartbeat-only, not as routable capacity.
 
 ## 5. Documented but not proven
 

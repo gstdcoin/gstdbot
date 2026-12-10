@@ -83,6 +83,33 @@ const DEFAULT_CONFIG: GatewayConfig = {
 
 const TON_ADDRESS_RE = /^(EQ[A-Za-z0-9_-]{46}|UQ[A-Za-z0-9_-]{46}|0:[a-fA-F0-9]{64})$/;
 
+// Peer discovery endpoints are public by design; validate every field they accept so
+// an unauthenticated caller cannot grow the table with junk keys or oversized payloads.
+const PEER_ID_RE = /^[A-Za-z0-9_.:-]{4,128}$/;
+const MAX_PEER_CAPS = 64;
+const MAX_PEER_CAP_LEN = 160;
+
+function sanitizePeerUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return null;
+    try {
+        const url = new URL(raw);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+        url.hash = '';
+        return url.toString().replace(/\/$/, '');
+    } catch { return null; }
+}
+
+function sanitizePeerId(raw: unknown): string | null {
+    return typeof raw === 'string' && PEER_ID_RE.test(raw) ? raw : null;
+}
+
+function sanitizePeerCapabilities(raw: unknown): string[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+        .filter((c): c is string => typeof c === 'string' && c.length > 0 && c.length <= MAX_PEER_CAP_LEN)
+        .slice(0, MAX_PEER_CAPS);
+}
+
 // ─── CPU Tracking ────────────────────────────────────────────────
 let prevCpuIdle = 0;
 let prevCpuTotal = 0;
@@ -484,6 +511,15 @@ export class OmegaGateway {
             },
         }));
 
+        // Public discovery is write-light: cap it separately from normal API traffic.
+        const peerWriteLimiter = rateLimit({
+            windowMs: 60_000,
+            limit: 30,
+            standardHeaders: false,
+            legacyHeaders: true,
+            handler: (_req, res) => res.status(429).json({ error: 'peer_rate_limited' }),
+        });
+
         // ─── Health ──────────────────────────────────────────────
         this.app.get('/.well-known/gstd-node', (req,res) => {
             res.setHeader('Cache-Control','no-store');
@@ -765,14 +801,27 @@ export class OmegaGateway {
         });
 
         // POST /api/peers/heartbeat — receive heartbeat from another node
-        this.app.post('/api/peers/heartbeat', (req, res) => {
-            const body = req.body;
-            if (!body?.nodeId || !body?.url) {
-                return res.status(400).json({ error: 'nodeId and url required' });
+        this.app.post('/api/peers/heartbeat', peerWriteLimiter, (req, res) => {
+            const body = req.body || {};
+            const nodeId = sanitizePeerId(body.nodeId ?? body.node_id);
+            const url = sanitizePeerUrl(body.url);
+            if (!nodeId || !url) {
+                return res.status(400).json({ error: 'nodeId and http(s) url required' });
             }
-            const start = Date.now();
+            const capabilities = sanitizePeerCapabilities(body.capabilities);
             if (this.peerManager) {
-                this.peerManager.receiveHeartbeat(body, Date.now() - start);
+                // 0 means "not measured": the real round-trip is established by pingAll(),
+                // never by request-body parsing time (which used to look like ~1ms).
+                this.peerManager.receiveHeartbeat({
+                    nodeId,
+                    url,
+                    capabilities,
+                    version: typeof body.version === 'string' ? body.version.slice(0, 32) : '?',
+                    cpuCores: Number.isSafeInteger(body.cpuCores) ? body.cpuCores : 0,
+                    ramGb: Number.isFinite(body.ramGb) ? body.ramGb : 0,
+                    uptime: Number.isFinite(body.uptime) ? body.uptime : 0,
+                    tasksHandled: Number.isSafeInteger(body.tasksHandled) ? body.tasksHandled : 0,
+                }, 0);
             }
             // Respond with our own peer list so caller learns about the network
             const peers = this.peerManager?.getLivePeers() || [];
@@ -784,11 +833,13 @@ export class OmegaGateway {
         });
 
         // POST /api/peers/register — simple registration without full heartbeat
-        this.app.post('/api/peers/register', (req, res) => {
-            const { node_id, url, capabilities = [] } = req.body || {};
-            if (!node_id || !url) return res.status(400).json({ error: 'node_id and url required' });
-            this.peerManager?.registerPeer(node_id, url, capabilities);
-            res.json({ ok: true, registered: node_id });
+        this.app.post('/api/peers/register', peerWriteLimiter, (req, res) => {
+            const body = req.body || {};
+            const nodeId = sanitizePeerId(body.node_id ?? body.nodeId);
+            const url = sanitizePeerUrl(body.url);
+            if (!nodeId || !url) return res.status(400).json({ error: 'node_id and http(s) url required' });
+            this.peerManager?.registerPeer(nodeId, url, sanitizePeerCapabilities(body.capabilities));
+            res.json({ ok: true, registered: nodeId });
         });
 
         // ─── IPFS Storage API ──────────────────────────────────────────
