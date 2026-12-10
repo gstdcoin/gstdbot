@@ -21,7 +21,7 @@ it.skipIf(process.platform==='win32')('cluster plan validates all hosts before u
 });
 
 it('writes escaped configuration without Python and preserves existing settings and identity',()=>{
- const source=readFileSync('install.sh','utf8');
+ const source=readFileSync('install.sh','utf8').replace(/\r\n/g,'\n');
  const script=source.split("node <<'NODECONFIG'\n")[1].split('\nNODECONFIG')[0];
  const dir=mkdtempSync(join(tmpdir(),'gstd-installer-config-')),file=join(dir,'config.json');
  writeFileSync(file,JSON.stringify({nodeId:'existing-id',custom:{preserved:true},dashboard:{host:'127.0.0.1'},installedAt:'original'}));
