@@ -103,6 +103,7 @@ module.exports = {
     env: {
       NODE_ENV: 'production',
       GSTD_NAAS_ENABLED: 'false',
+      GSTD_AUTO_UPDATE: dotenv.GSTD_AUTO_UPDATE || 'true',
       HOME,
       ...dotenv,
     },
