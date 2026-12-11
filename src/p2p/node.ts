@@ -304,7 +304,12 @@ export class GstdP2PNode extends EventEmitter {
                 // nodes can use it as a bootstrap addr: /dns4/node.gstdtoken.xyz/tcp/443/wss/p2p/{id}
                 const wsHost = this.config.wsAnnounceHost
                     || process.env.GSTD_P2P_WS_ANNOUNCE
-                    || '';
+                    || (() => {
+                        // The tunnel hostname rotates; never announce the value captured at
+                        // process start. resolvePublicUrl() reads the live tunnel-url file.
+                        try { return new URL(resolvePublicUrl(process.env.GSTD_PUBLIC_URL || '')).hostname; }
+                        catch { return ''; }
+                    })();
                 if (wsHost) {
                     announceAddrs.push(`/dns4/${wsHost}/tcp/443/wss`);
                 }

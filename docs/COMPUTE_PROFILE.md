@@ -35,7 +35,7 @@ Use the canonical install.sh from this repository, then link your own public TON
 
 Code pushes run CI only. Container publication requires an explicit workflow dispatch. Update a production node only after CI passes; rollback remains available.
 
-Automatic source updates are off by default; GSTD_AUTO_UPDATE=true is an explicit operator opt-in. The HTTP inference path permits one active request by default (configurable up to four). Operator PINs use salted scrypt; a successful legacy login migrates its digest without changing the PIN.
+Automatic signed-release updates are on by default since 3.7.3; `GSTD_AUTO_UPDATE=false` pins a node. Each update is built before restart, and `.update-pending.json` plus the systemd watchdog (`scripts/update-watchdog.sh`) rolls back a build that never becomes healthy. The HTTP inference path permits one active request by default (configurable up to four). Operator PINs use salted scrypt; a successful legacy login migrates its digest without changing the PIN.
 
 ## 3.7 operational checks
 

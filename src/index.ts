@@ -46,7 +46,7 @@ if (typeof (Promise as any).withResolvers !== 'function') {
  */
 
 import { OmegaGateway, logActivity } from './gateway/server.js';
-import { fastForwardNodeUpdate, rollbackNodeUpdate } from './lib/node-update.js';
+import { fastForwardNodeUpdate, rollbackNodeUpdate, recordPendingUpdate, clearPendingUpdate } from './lib/node-update.js';
 import { DEFAULT_GSTD_API_URL, normalizeGstdApiUrl } from './core/api-url.js';
 import { readSavedNodeConfig } from './lib/saved-node-config.js';
 import { isRegistered, getEntry, modelFitsInRam } from './lib/model-registry.js';
@@ -461,6 +461,8 @@ async function main(): Promise<void> {
     }
 
     // ── Boot complete ───────────────────────────────────────────
+    // Reaching this point means the new build started successfully; disarm the rollback watchdog.
+    clearPendingUpdate(config.installDir || join(homedir(), 'gstdbot'));
     const bootTime = ((Date.now() - startTime) / 1000).toFixed(1);
     const dashPort = actualPort;
 
@@ -583,6 +585,9 @@ async function main(): Promise<void> {
                 
                 logActivity(`Update verified (${remoteHash.slice(0,8)}). Restarting...`, 'success');
                 console.log('  ✅ Update build verified. Safe to restart.');
+                // Written before exit: the watchdog rolls back if this process never
+                // reaches "boot complete" on the new commit.
+                recordPendingUpdate(installDir, snapshotRef, remoteHash);
                 
                 // Record successful update for audit
                 try {

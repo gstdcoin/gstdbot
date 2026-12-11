@@ -16,7 +16,7 @@ import { readTunnelUrl } from '../lib/tunnel-url.js';
  * Those seed nodes gossip the rest of the network to you on first connect.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { EventEmitter } from 'events';
@@ -24,6 +24,10 @@ import { safeFetch } from '../lib/safe-fetch.js';
 
 const PEER_TTL_MS    = 5 * 60_000;   // peer considered dead after 5 min no heartbeat
 const HEARTBEAT_INTERVAL = 30_000;    // broadcast to all peers every 30s
+// Dead peers used to accumulate forever (observed: 17 entries aged 1k-4.7k hours).
+// Keep the persisted table bounded so a stale restart cannot keep advertising them.
+const PEER_RETENTION_MS = 15 * 60_000;
+const MAX_PEERS = 200;
 
 // Sentinel for "this node has never itself successfully round-tripped a
 // heartbeat to this peer" -- distinct from a real measured latency. Used by
@@ -99,14 +103,9 @@ export interface HeartbeatPayload {
 }
 
 export class PeerManager extends EventEmitter {
-    // KNOWN LIMITATION (flagged, not fixed, in full-functional-audit task 7,
-    // 2026-08-26): no upper bound on this Map's size, and every single
-    // incoming POST /api/peers/register or /api/peers/heartbeat call --
-    // both unauthenticated by design -- triggers a synchronous full-table
-    // saveToDisk() rewrite of peers.json. An unauthenticated caller can grow
-    // this unboundedly and force repeated synchronous disk writes. Low
-    // severity today (P2P mesh is small), but worth a real rate-limit/cap
-    // if the network grows or this becomes a target.
+    // The table is capped at MAX_PEERS and pruned by lastSeen; the public write
+    // endpoints are validated and rate-limited in gateway/server.ts so an
+    // unauthenticated caller cannot grow it or force unbounded disk writes.
     private peers = new Map<string, PeerInfo>();
     private quality = new Map<string, PeerQuality>();
     private selfInfo: Omit<PeerInfo, 'lastSeen' | 'latencyMs'>;
@@ -185,6 +184,10 @@ export class PeerManager extends EventEmitter {
 
         // 3. Ping all known peers immediately
         await this.pingAll();
+        // Seeds that never answered are dropped instead of being gossiped forever;
+        // they are re-added from env/GitHub on the next start.
+        this.prune(true);
+        this.saveToDisk();
 
         // 4. Start heartbeat loop
         this.heartbeatTimer = setInterval(() => this.heartbeatAll(), HEARTBEAT_INTERVAL);
@@ -202,6 +205,10 @@ export class PeerManager extends EventEmitter {
         if (payload.nodeId === this.selfInfo.nodeId || this.isSelfUrl(payload.url)) return;
 
         const existing = this.peers.get(payload.nodeId);
+        if (!existing) {
+            this.prune(true);
+            if (this.peers.size >= MAX_PEERS) return;
+        }
         const peer: PeerInfo = {
             nodeId:       payload.nodeId,
             url:          payload.url,
@@ -240,6 +247,10 @@ export class PeerManager extends EventEmitter {
     registerPeer(nodeId: string, url: string, capabilities: string[], source: PeerSource = 'http-gossip', touch: boolean = true, pubkeyHex?: string): void {
         if (nodeId === this.selfInfo.nodeId || this.isSelfUrl(url)) return;
         const existing = this.peers.get(nodeId);
+        if (!existing) {
+            this.prune(true);
+            if (this.peers.size >= MAX_PEERS) return;
+        }
         this.peers.set(nodeId, {
             nodeId, url, capabilities,
             version:      existing?.version ?? '?',
@@ -451,6 +462,24 @@ export class PeerManager extends EventEmitter {
 
     // ─── Disk persistence ─────────────────────────────────────────────
 
+    /** Drops peers not seen for PEER_RETENTION_MS (and optionally never-seen placeholders). */
+    private prune(includeUnseen = false): void {
+        const now = Date.now();
+        for (const [key, peer] of this.peers) {
+            if (peer.lastSeen > 0) {
+                if (now - peer.lastSeen > PEER_RETENTION_MS) this.peers.delete(key);
+            } else if (includeUnseen) {
+                this.peers.delete(key);
+            }
+        }
+        if (this.peers.size > MAX_PEERS) {
+            const oldest = [...this.peers.entries()]
+                .sort((a, b) => a[1].lastSeen - b[1].lastSeen)
+                .slice(0, this.peers.size - MAX_PEERS);
+            for (const [key] of oldest) this.peers.delete(key);
+        }
+    }
+
     private loadFromDisk(): void {
         try {
             if (!existsSync(PEERS_FILE)) return;
@@ -460,13 +489,18 @@ export class PeerManager extends EventEmitter {
                     if (p.nodeId && p.url) this.peers.set(p.nodeId, { ...p, source: p.source || 'http-gossip' });
                 }
             }
+            this.prune();
         } catch { /* ignore corrupt file */ }
     }
 
     private saveToDisk(): void {
         try {
+            this.prune();
             const data = JSON.stringify(Array.from(this.peers.values()), null, 2);
-            writeFileSync(PEERS_FILE, data, 'utf-8');
+            // Atomic replace: a crash mid-write must not leave a truncated peers.json.
+            const tmp = `${PEERS_FILE}.${process.pid}.tmp`;
+            writeFileSync(tmp, data, 'utf-8');
+            renameSync(tmp, PEERS_FILE);
         } catch { /* ignore */ }
     }
 

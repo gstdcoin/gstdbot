@@ -25,7 +25,9 @@ it('writes portable values without sed replacement or shell expansion and preser
  run(f,{GSTD_SETUP_NODE_NAME:"owner's Mac"});
  expect(parseEnv(readFileSync(f.envFile,'utf8')).NODE_NAME).toBe("owner's Mac");
  expect(readFileSync(f.tokenFile,'utf8').trim()).toBe(token);
- expect(statSync(f.envFile).mode&0o777).toBe(0o600);expect(statSync(f.tokenFile).mode&0o777).toBe(0o600);
+ if(process.platform!=='win32'){
+  expect(statSync(f.envFile).mode&0o777).toBe(0o600);expect(statSync(f.tokenFile).mode&0o777).toBe(0o600);
+ }
 });
 it('rejects line injection before modifying env or creating an initial credential',()=>{
  const f=fixture(),before=readFileSync(f.envFile,'utf8');
@@ -37,7 +39,7 @@ it('preserves an invalid existing credential for explicit recovery instead of re
  expect(()=>run(f,{GSTD_SETUP_NODE_NAME:'new-name'})).toThrow();
  expect(readFileSync(f.tokenFile,'utf8')).toBe('corrupted');expect(readFileSync(f.envFile,'utf8')).toBe(before);
 });
-it('executes the real installer env step when sed -i is unavailable (BSD/macOS case)',()=>{
+it.skipIf(process.platform==='win32')('executes the real installer env step when sed -i is unavailable (BSD/macOS case)',()=>{
  const f=fixture(),installDir=join(f.root,'node'),configDir=join(f.root,'config'),bin=join(f.root,'bin');
  mkdirSync(join(installDir,'scripts'),{recursive:true});mkdirSync(configDir);mkdirSync(bin);
  copyFileSync('scripts/configure-install-env.cjs',join(installDir,'scripts/configure-install-env.cjs'));

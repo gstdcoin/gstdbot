@@ -199,3 +199,29 @@ describe('PeerManager verified discovery', () => {
         expect(fetch).toHaveBeenCalledWith('https://platform.example.com/api/v1/nodes/list', expect.anything());
     });
 });
+
+describe('PeerManager table hygiene', () => {
+    let pm: PeerManager;
+
+    beforeEach(() => {
+        rmSync(PEERS_FILE, { force: true });
+        pm = new PeerManager({ nodeId: 'self-node', url: 'https://self.example.com', capabilities: [], version: '3.5.3', cpuCores: 4, ramGb: 8, uptime: 0, tasksHandled: 0, source: 'http-gossip' });
+    });
+    afterEach(() => { pm.stop(); });
+
+    it('drops peers that have been unseen for longer than the retention window', () => {
+        pm.registerPeer('old-peer', 'https://old.example.com', []);
+        const old = pm.getPeer('old-peer')!;
+        old.lastSeen = Date.now() - 16 * 60_000;
+        pm.registerPeer('fresh-peer', 'https://fresh.example.com', []);
+        expect(pm.getPeer('old-peer')).toBeUndefined();
+        expect(pm.getPeer('fresh-peer')).toBeDefined();
+    });
+
+    it('bounds the table at 200 peers', () => {
+        for (let i = 0; i < 250; i++) {
+            pm.registerPeer(`peer-${i}`, `https://peer-${i}.example.com`, []);
+        }
+        expect(pm.getAllPeers().length).toBeLessThanOrEqual(200);
+    });
+});

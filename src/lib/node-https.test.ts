@@ -41,7 +41,7 @@ it('uses only the fixed protected Unix socket and bounded JSON messages',async()
  expect(sockets.path).toBe('/run/gstd-node-https/control.sock');
  expect(JSON.parse(socket.body)).toEqual({action:'status'});
 });
-it('executes isolated Python helper security/rollback tests and validates bootstrap syntax',()=>{
+it.skipIf(process.platform==='win32')('executes isolated Python helper security/rollback tests and validates bootstrap syntax',()=>{
  execFileSync('python3',['-m','unittest','discover','-s','scripts/tests','-p','test_node_https_helper.py'],{timeout:15000,stdio:'pipe'});
  execFileSync('bash',['-n','scripts/setup-node-https.sh'],{timeout:5000});
  const setup=readFileSync('scripts/setup-node-https.sh','utf8');
